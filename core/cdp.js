@@ -7,6 +7,31 @@ const http = require('http');
 const CDP_PORT = 9222;
 
 /**
+ * ⛔ 硬性红线（2026-12-17 用户指令，禁止绕过）：
+ * 禁止使用 BOSS 直聘「搜索」功能 / 搜索接口。
+ * 原因：搜索出来的候选人都需要特殊道具卡才能打招呼（账号没有道具卡），
+ *      且搜索接口风控风险极大（实测短时间调用即触发 code=36）。
+ * 唯一合法的候选人来源是推荐牛人列表。
+ */
+const FORBIDDEN_SEARCH_PATTERNS = [
+  /\/wapi\/zpitem\/web\/boss\/search\//i,
+  /\/web\/frame\/search/i,
+  /\/web\/chat\/search/i,
+  /geeks\.json/i
+];
+
+function assertNotSearch(expression) {
+  const src = String(expression || '');
+  const hit = FORBIDDEN_SEARCH_PATTERNS.find(re => re.test(src));
+  if (hit) {
+    throw new Error(
+      '[已禁用] 检测到 BOSS 直聘搜索功能调用（命中 ' + hit + '）。' +
+      '搜索出来的候选人需要特殊道具卡才能打招呼且风控风险高，禁止使用；只能用推荐牛人列表。'
+    );
+  }
+}
+
+/**
  * 获取BOSS直聘标签页
  */
 function getBossTab() {
@@ -34,6 +59,7 @@ function getBossTab() {
  * 在页面上下文执行JS
  */
 async function evalOnPage(expression) {
+  assertNotSearch(expression);
   const tab = await getBossTab();
   const ws = new WebSocket(tab.webSocketDebuggerUrl);
   
@@ -72,5 +98,6 @@ async function evalOnPage(expression) {
 module.exports = {
   getBossTab,
   evalOnPage,
+  assertNotSearch,
   CDP_PORT
 };
