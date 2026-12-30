@@ -42,7 +42,11 @@ if (!fs.existsSync(configPath)) {
 
 const jobConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 
+/**
+ * 判断候选人是否符合条件（简单版本，用户可以自己改）
+ */
 function isWorthGreeting(candidate, config) {
+  // 排除否定关键词
   const desc = candidate.desc || '';
   if (config.excludeKeywords) {
     for (const kw of config.excludeKeywords) {
@@ -51,9 +55,14 @@ function isWorthGreeting(candidate, config) {
       }
     }
   }
+  
+  // 这里可以加你自己的筛选逻辑
   return { pass: true, reason: '符合条件' };
 }
 
+/**
+ * 写操作日志（CSV）
+ */
 function logToCsv(entry) {
   const outDir = path.join(__dirname, '..', 'output');
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
@@ -75,18 +84,22 @@ function logToCsv(entry) {
   fs.appendFileSync(logPath, (isNew ? header : '') + line + '\n', 'utf8');
 }
 
+/**
+ * 统计今天已经打了多少个招呼
+ */
 function countTodayGreeted() {
   const logPath = path.join(__dirname, '..', 'output', '打招呼日志.csv');
   if (!fs.existsSync(logPath)) return 0;
   
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
   const content = fs.readFileSync(logPath, 'utf8');
   const lines = content.split('\n').filter(Boolean);
   
   let count = 0;
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = 1; i < lines.length; i++) { // 跳过表头
     const line = lines[i];
-    if (line.includes(today)) {
+    if (line.startsWith(today) || line.includes(today)) {
+      // 检查是否成功（第5列是success）
       const cols = line.split(',');
       if (cols[4] === '"true"') count++;
     }
@@ -94,6 +107,9 @@ function countTodayGreeted() {
   return count;
 }
 
+/**
+ * 从快照文件读取候选人
+ */
 function loadSnapshot(jobName) {
   const snapshotPath = path.join(__dirname, '..', 'output', `快照_${jobName}_latest.json`);
   if (!fs.existsSync(snapshotPath)) {
@@ -108,6 +124,7 @@ function loadSnapshot(jobName) {
   console.log(`快照创建时间：${snapshot.createdAt}`);
   console.log(`快照包含：${snapshot.count} 人`);
   
+  // 检查是否过期（超过30分钟）
   if (ageMs > 30 * 60 * 1000) {
     console.log(`⚠️  快照已超过30分钟，可能已过期`);
     console.log(`建议重新拉取列表（推荐列表是动态的）\n`);
@@ -157,14 +174,18 @@ function loadSnapshot(jobName) {
   
   let candidates = [];
   
+  // 获取候选人名单
   if (useSnapshot) {
+    // 从快照读
     candidates = loadSnapshot(jobName);
   } else {
+    // 实时拉第一页
     console.log('从推荐列表拉取候选人...\n');
     const list = await fetchRecommendList(jobConfig.jobId, 1);
     candidates = list.map(geek => parseCandidate(geek));
   }
   
+  // 筛选符合条件的
   const qualified = [];
   for (const c of candidates) {
     const check = isWorthGreeting(c, jobConfig);
@@ -180,6 +201,7 @@ function loadSnapshot(jobName) {
     process.exit(0);
   }
   
+  // 列出要打招呼的人（dry-run 模式就在这里结束）
   const toGreet = qualified.slice(0, target);
   
   console.log(`--- 准备打招呼的 ${toGreet.length} 人 ---`);
@@ -197,6 +219,7 @@ function loadSnapshot(jobName) {
     process.exit(0);
   }
   
+  // 真实打招呼
   let greeted = 0;
   let stoppedByRisk = false;
   
@@ -222,12 +245,14 @@ function loadSnapshot(jobName) {
       greeted++;
       console.log(`  ✓ 成功（累计${greeted}个）`);
     } else if (result.isRisk) {
+      // 风控类错误，立刻停止
       console.log(`  ✗ 风控错误：${result.message}（code: ${result.code}）`);
       console.log(`  ⚠️  检测到风控信号，停止后续打招呼`);
       console.log(`  请到浏览器里检查账号状态，确认没问题再继续`);
       stoppedByRisk = true;
       break;
     } else if (result.code === 1001 || result.code === 1002) {
+      // 登录过期 / 需要验证
       console.log(`  ✗ 登录可能已过期：${result.message}（code: ${result.code}）`);
       console.log(`  ⚠️  请到浏览器里检查是否需要重新登录`);
       stoppedByRisk = true;
@@ -236,6 +261,7 @@ function loadSnapshot(jobName) {
       console.log(`  ✗ 失败：${result.message}（code: ${result.code}）`);
     }
     
+    // 最后一个不用等
     if (i < toGreet.length - 1 && !stoppedByRisk) {
       const waitSec = await randomWait(10000, 15000);
       console.log(`  等待 ${Math.round(waitSec / 1000)} 秒...`);
@@ -248,6 +274,7 @@ function loadSnapshot(jobName) {
     console.log(`⚠️  因风控信号提前停止`);
   }
   
+  // 更新进度
   jobConfig.progress = jobConfig.progress || {};
   jobConfig.progress.greeted = (jobConfig.progress.greeted || 0) + greeted;
   fs.writeFileSync(configPath, JSON.stringify(jobConfig, null, 2), 'utf8');

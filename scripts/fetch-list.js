@@ -7,6 +7,7 @@ const path = require('path');
 const { fetchRecommendList, parseCandidate, toGreetSnapshot } = require('../core/fetch-list');
 const { randomWait } = require('../core/greet');
 
+// 解析参数
 const args = process.argv.slice(2);
 function getArg(name, def) {
   const idx = args.indexOf('--' + name);
@@ -21,9 +22,11 @@ if (!jobName) {
   process.exit(1);
 }
 
+// 读取岗位配置
 const configPath = path.join(__dirname, '..', 'config', 'jobs', `${jobName}.json`);
 if (!fs.existsSync(configPath)) {
   console.error(`找不到岗位配置：${configPath}`);
+  console.error('请先在 config/jobs/ 下创建你的岗位配置文件');
   process.exit(1);
 }
 
@@ -52,6 +55,7 @@ const jobConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
       
       console.log(` ${list.length} 人`);
       
+      // 间隔5-10秒（安全模式，模拟真人浏览速度）
       if (i < pages) {
         await randomWait(5000, 10000);
       }
@@ -62,6 +66,7 @@ const jobConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     }
   }
   
+  // 去重
   const seen = new Set();
   const unique = allCandidates.filter(c => {
     const key = c.name + c.edus[0]?.school;
@@ -70,14 +75,17 @@ const jobConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     return true;
   });
   
+  // 保存
   const outDir = path.join(__dirname, '..', 'output');
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
   
   const ts = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   
+  // 1. 完整数据（给AI分析用）
   const fullPath = path.join(outDir, `候选人_${jobName}_${ts}.json`);
   fs.writeFileSync(fullPath, JSON.stringify(unique, null, 2), 'utf8');
   
+  // 2. 打招呼快照（给打招呼脚本用，15分钟有效）
   const snapshot = {
     createdAt: new Date().toISOString(),
     jobName: jobConfig.name,
